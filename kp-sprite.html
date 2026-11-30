@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; object-src 'none'">
+<title>Kp Referee</title>
+<style>
+  :root{--bg:#081019;--card:#101d2a;--border:#294154;--text:#f4f8fc;--muted:#a7bbcf;--lime:#c8ff94;--blue:#8adcff;--orange:#ffc38f}
+  *{box-sizing:border-box}
+  body{margin:0;color:var(--text);font:16px/1.55 system-ui,sans-serif;background:radial-gradient(ellipse at top right,#16362f 0,transparent 45%),var(--bg)}
+  main{width:min(960px,calc(100% - 32px));margin:42px auto 54px}
+  .eyebrow,.label,.phase,.tag,thead{font:700 .75rem/1.5 ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase}
+  .eyebrow,.phase{color:var(--lime)}
+  h1{font-size:clamp(3rem,9vw,5.7rem);margin:4px 0;letter-spacing:-.075em;line-height:1}
+  h2,h3,p{margin:0}
+  .intro{max-width:650px;margin:14px 0 20px;color:var(--muted);font-size:1.08rem}
+  .tag{display:inline-flex;padding:5px 10px;border:1px solid var(--border);border-radius:3px;color:var(--blue);margin-right:8px}
+  .replay{color:var(--orange)}
+  .flow,.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:20px 0}
+  .flow div,.metric,.card{border:1px solid var(--border);background:var(--card);border-radius:8px}
+  .flow div,.metric{padding:12px 14px}
+  .flow small,.label,.sub,.time,footer{color:var(--muted)}
+  .card{margin:16px 0;padding:20px}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .metric strong{display:block;font-size:1.5rem;font-variant-numeric:tabular-nums}
+  select,button{font:inherit;color:var(--text);background:#142736;border:1px solid #4c697c;border-radius:5px;padding:6px 10px}
+  button{cursor:pointer}
+  a{color:var(--blue);text-underline-offset:.18em}
+  :focus-visible{outline:2px solid var(--lime);outline-offset:4px}
+  .hash{font: .82rem/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+  .evidence{display:grid;gap:5px;margin:14px 0 8px}
+  .table-wrap{overflow:auto;padding:2px}
+  table{border-collapse:collapse;width:100%;white-space:nowrap;font-variant-numeric:tabular-nums;font-size:.88rem}
+  td,th{text-align:right;border-bottom:1px solid var(--border);padding:5px 7px}
+  td:first-child,th:first-child{text-align:left}
+  .forecast{color:var(--lime)} .observed{color:var(--blue)} .baseline{color:var(--orange)}
+  footer{font-size:.84rem;margin:17px 0}
+  .navlinks{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px}
+  #message{margin-top:12px;color:var(--muted)}
+  #copy-result{color:var(--lime)}
+  [hidden]{display:none!important}
+  @media(max-width:540px){main{margin-top:28px}.card{padding:14px}.flow{grid-template-columns:1fr}.flow div{padding:7px 10px}.metric{padding:8px}.metric strong{font-size:1.18rem}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">Space Weather</p>
+    <h1>Kp Referee</h1>
+    <p class="intro">An autonomous forecaster that shows its receipts. Every day it predicts eight three-hour Kp values, locks them at midnight UTC, then scores them against NOAA and a simple baseline.</p>
+    <span class="tag" id="mode" hidden></span><span class="tag" id="now" hidden></span>
+  </header>
+  <section class="flow" aria-label="Referee lifecycle">
+    <div><span class="phase">01 · Seal</span><br><small>Next day, after 18:00 UTC</small></div>
+    <div><span class="phase">02 · Lock</span><br><small>At 00:00 UTC, no late entries</small></div>
+    <div><span class="phase">03 · Score</span><br><small>After all eight NOAA slots arrive</small></div>
+  </section>
+  <section class="card" aria-labelledby="record-title">
+    <div class="row"><h2 id="record-title">Forecast record</h2><label id="date-label" hidden>UTC date <select id="date"></select></label></div>
+    <p id="message" role="status">Loading the ledger…</p>
+    <div id="record" hidden>
+      <div class="metrics">
+        <div class="metric"><span class="label">Lifecycle</span><strong id="state"></strong></div>
+        <div class="metric"><span class="label">Forecast MAE</span><strong class="forecast" id="mae"></strong></div>
+        <div class="metric"><span class="label">Baseline MAE</span><strong class="baseline" id="baseline-mae"></strong></div>
+      </div>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Three-hour Kp values">
+        <table>
+          <thead><tr><th scope="col">UTC start</th><th scope="col">00:00</th><th scope="col">03:00</th><th scope="col">06:00</th><th scope="col">09:00</th><th scope="col">12:00</th><th scope="col">15:00</th><th scope="col">18:00</th><th scope="col">21:00</th></tr></thead>
+          <tbody id="slots"></tbody>
+        </table>
+      </div>
+      <p class="evidence sub" id="method"></p>
+      <div class="row"><h3>Sealed receipt</h3><button type="button" id="copy">Copy receipt hash</button></div>
+      <p id="copy-result" role="status"></p>
+      <div class="evidence">
+        <div class="time" id="sealed"></div>
+        <div class="label">SHA-256</div>
+        <a class="hash" id="receipt"></a>
+        <div class="label">Previous receipt</div>
+        <a class="hash" id="previous"></a>
+      </div>
+    </div>
+  </section>
+  <section class="card" aria-labelledby="chain-title">
+    <div class="row"><h2 id="chain-title">Check the proof</h2><span id="chain" class="tag" hidden></span></div>
+    <div class="navlinks"><a href="/api/ledger">Export full ledger</a><a href="/api/verify">Check chain JSON</a><a href="/api/leaderboard">Open score JSON</a><a href="/api/observed">Open NOAA inputs</a></div>
+  </section>
+  <footer>Lower mean absolute error (MAE) is better. Persistence repeats the last completed Kp known at sealing. NOAA may revise its estimates. Save a receipt hash independently: the server clock and hash chain alone do not prove when the entire ledger existed.</footer>
+</main>
+<script>
+  const el = id => document.getElementById(id);
+  const prettyTime = t => t ? t.slice(0,16).replace('T',' ') + ' UTC' : '—';
+  const number = value => value == null ? '—' : value.toFixed(2);
+  const receiptURL = hash => '/api/receipts/' + encodeURIComponent(hash);
+  let data;
+
+  function render() {
+    const day = data.days.find(item => item.receipt.entry.target_date === el('date').value);
+    el('copy-result').textContent = '';
+    el('record').hidden = !day;
+    if (!day) return;
+    const {receipt, observed, state, score} = day;
+    const {entry} = receipt;
+    el('state').textContent = {scored:'Scored',locked:'Locked',sealed:'Sealed'}[state];
+    el('mae').textContent = number(score?.mae);
+    el('baseline-mae').textContent = number(score?.persistence_mae);
+    const rows = [['Forecast','forecast',entry.kp],['NOAA observed','observed',observed],['Persistence','baseline',Array(8).fill(entry.persistence_kp)]];
+    el('slots').replaceChildren(...rows.map(([name, className, values]) => {
+      const row = document.createElement('tr');
+      const heading = document.createElement('th');
+      heading.scope = 'row';
+      heading.className = className;
+      heading.textContent = name;
+      row.append(heading);
+      for (const value of values) {
+        const cell = document.createElement('td');
+        cell.textContent = number(value);
+        row.append(cell);
+      }
+      return row;
+    }));
+    el('method').textContent = entry.note;
+    el('sealed').textContent = 'Receipt #' + receipt.seq + ' · Sealed ' + prettyTime(entry.submitted_at);
+    el('receipt').textContent = receipt.hash;
+    el('receipt').href = receiptURL(receipt.hash);
+    if (receipt.seq > 1) {
+      el('previous').href = receiptURL(receipt.prev_hash);
+      el('previous').textContent = receipt.prev_hash;
+    } else {
+      el('previous').removeAttribute('href');
+      el('previous').textContent = 'Genesis · ' + receipt.prev_hash;
+    }
+  }
+
+  el('date').addEventListener('change', render);
+  el('copy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(el('receipt').textContent);
+      el('copy-result').textContent = 'Receipt hash copied.';
+    } catch {
+      el('copy-result').textContent = 'Clipboard unavailable. Select the hash below to copy it.';
+    }
+  });
+
+  async function refresh() {
+    try {
+      const response = await fetch('/api/status', {cache:'no-store'});
+      const value = await response.json();
+      if (!response.ok) throw new Error(value.error);
+      const previousDate = el('date').value;
+      const previousDays = data?.days.map(item => item.receipt.hash).join();
+      data = value;
+      const replay = data.mode === 'replay';
+      el('mode').textContent = replay ? 'Demo replay · archived NOAA' : 'Sprite agent · NOAA connector';
+      el('mode').classList.toggle('replay', replay);
+      el('mode').hidden = el('now').hidden = false;
+      el('now').textContent = prettyTime(data.now);
+      el('chain').hidden = false;
+      el('chain').textContent = data.days.length ? 'Chain verified · ' + data.days.length + ' receipts' : 'Empty ledger';
+      el('message').textContent = data.days.length ?
+        'Latest completed NOAA slot: ' + prettyTime(data.last_observed_slot) :
+        'No forecast sealed yet. The next window opens at 18:00 UTC with fresh NOAA data.';
+      if (previousDays !== data.days.map(item => item.receipt.hash).join()) {
+        el('date').replaceChildren(...data.days.map(item => {
+          const date = item.receipt.entry.target_date, option = document.createElement('option');
+          option.value = option.textContent = date;
+          return option;
+        }));
+        if (data.days.some(item => item.receipt.entry.target_date === previousDate)) el('date').value = previousDate;
+      }
+      el('date-label').hidden = !data.days.length;
+      render();
+    } catch (error) {
+      el('message').textContent = 'Could not load the ledger. ' + (error.message || 'Retrying shortly.');
+      el('record').hidden = el('date-label').hidden = el('chain').hidden = true;
+    }
+  }
+  refresh();
+  setInterval(refresh, 30000);
+</script>
+</body>
+</html>

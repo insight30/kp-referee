@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Kp Referee · Judge view</title>
+<style>
+  :root{color-scheme:dark}
+  body{margin:0;color:#eef7ff;background:#081019;font:16px/1.55 system-ui,sans-serif}
+  main{width:min(860px,calc(100% - 32px));margin:52px auto}
+  h1{font-size:clamp(2.75rem,8vw,5rem);line-height:1.05;letter-spacing:-.075em;margin:8px 0}
+  .eyebrow,#chain{color:#c8ff94;font:700 .8rem/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.1em}
+  p{color:#b4c7d9}
+  a{color:#9adfff;text-underline-offset:.21em}
+  nav{display:flex;gap:12px 22px;flex-wrap:wrap;margin:22px 0 26px}
+  .record{background:#101d2a;border:1px solid #294154;border-radius:9px;padding:18px;margin:12px 0}
+  .record h2{margin:0;font-size:1.2rem}
+  .record p{margin:7px 0}
+  .hash{overflow-wrap:anywhere;font: .85rem/1.5 ui-monospace,monospace}
+  footer{margin-top:26px;color:#b4c7d9;font-size:.87rem}
+</style>
+<main>
+  <div class="eyebrow">Kp Referee · Fly.io Hacksgiving</div>
+  <h1>Kp Referee</h1>
+  <p>A live Fly Sprite seals tomorrow's planetary Kp forecast in eight three-hour slots.
+     It scores each forecast against NOAA and against persistence.</p>
+  <nav aria-label="Evidence">
+    <a href="/api/ledger">Export all receipts</a>
+    <a href="/api/verify">Check the hash chain</a>
+    <a href="/api/leaderboard">Open the leaderboard</a>
+  </nav>
+  <p id="chain" role="status">Loading live receipts…</p>
+  <section aria-label="Forecast receipts" id="records"></section>
+  <footer>Scores are mean absolute errors; lower is better. Persistence repeats the Kp known at sealing.
+          Save a receipt hash independently: a hash chain alone does not prove when it existed.</footer>
+</main>
+<script>
+  const chain = document.getElementById("chain");
+  function node(tag, value, className) {
+    const item = document.createElement(tag);
+    item.textContent = value;
+    if (className) item.className = className;
+    return item;
+  }
+  async function json(path) {
+    const response = await fetch(path);
+    if (!response.ok) throw Error(path);
+    return response.json();
+  }
+  async function load() {
+    const [verification, ledgerResult, scoresResult] = await Promise.allSettled(
+      ["/api/verify", "/api/ledger", "/api/leaderboard"].map(json)
+    );
+    if (ledgerResult.status !== "fulfilled") {
+      chain.textContent = "Live receipts are temporarily unavailable.";
+      return;
+    }
+    const {entries} = ledgerResult.value;
+    const verified = verification.status === "fulfilled" ? verification.value : null;
+    const scores = scoresResult.status === "fulfilled" ?
+      new Map(scoresResult.value.leaderboard.flatMap(row => row.days.map(day => [day.receipt_hash, day]))) :
+      null;
+    chain.textContent = !verified ? "Verifier temporarily unavailable" : !verified.ok ?
+      "Receipt chain could not be verified" : !entries.length ? "No forecast sealed yet" :
+      verified.head_hash === entries.at(-1).hash ? "Chain verified" : "Ledger changed; refresh to verify";
+    document.getElementById("records").replaceChildren(...entries.slice().reverse().map(receipt => {
+      if (!receipt.entry || !/^[a-f0-9]{64}$/.test(receipt.hash)) {
+        return node("p", "Unreadable receipt #" + receipt.seq, "record");
+      }
+      const card = node("article", "", "record");
+      const {target_date, submitted_at} = receipt.entry;
+      const link = node("a", receipt.hash, "hash");
+      link.href = "/api/receipts/" + receipt.hash;
+      const score = scores?.get(receipt.hash);
+      const line = score ? "Forecast MAE " + score.mae.toFixed(3) + " · Persistence MAE " +
+        (score.persistence_mae?.toFixed(3) ?? "unavailable") : scores ? "Not yet scored" : "Scores unavailable";
+      card.append(node("h2", target_date + " UTC"), node("p", line),
+        node("p", "Receipt #" + receipt.seq + " · Sealed " + submitted_at.slice(0, 16).replace("T", " ") + " UTC"),
+        link);
+      return card;
+    }));
+  }
+  load().catch(() => { chain.textContent = "Live receipts are temporarily unavailable."; });
+</script>
+</html>
